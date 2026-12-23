@@ -468,6 +468,73 @@ class TestDecisionEngine(unittest.TestCase):
         )
         self.assertTrue(res.should_move)
 
+    # ── Finishing a full close ───────────────────────────────────────────────
+
+    def _dusk(self, position: int, **overrides):
+        now = datetime(2026, 12, 22, 16, 15)
+        engine = DecisionEngine(_cfg(enable_sunset_closing=True, **overrides))
+        return engine.evaluate(
+            DecisionInputs(
+                now, 235, -2, 50, None, position, paused=False,
+                sunset_time=datetime(2026, 12, 22, 16, 58),
+            )
+        )
+
+    def test_close_finishes_below_movement_threshold(self) -> None:
+        """7% → 3% is under movement_threshold=5 but must still finish closing."""
+        res = self._dusk(7)
+        self.assertEqual(res.reason, "dusk_closing")
+        self.assertTrue(res.should_move)
+        self.assertEqual(res.target_position, 3)
+
+    def test_close_ignores_one_percent_jitter(self) -> None:
+        self.assertFalse(self._dusk(4).should_move)
+
+    def test_close_does_not_open_blind_already_below_min_position(self) -> None:
+        self.assertFalse(self._dusk(0).should_move)
+
+    def test_paused_preempts_close_finish(self) -> None:
+        engine = DecisionEngine(_cfg())
+        res = engine.evaluate(
+            DecisionInputs(datetime(2026, 12, 22, 20, 0), 280, -30, 0, None, 7, paused=True)
+        )
+        self.assertFalse(res.should_move)
+        self.assertEqual(res.reason, "paused")
+
+    # ── High lux release ─────────────────────────────────────────────────────
+
+    def _winter_sun(self, lux, high_lux_since=None, **overrides):
+        cfg = dict(enable_sun_elevation_tracking=False, lux_low_threshold=10000)
+        cfg.update(overrides)
+        return DecisionEngine(_cfg(**cfg)).evaluate(
+            DecisionInputs(
+                datetime(2026, 12, 23, 12, 30), 195, 16, lux, None, 5,
+                paused=False, high_lux_since=high_lux_since,
+            )
+        )
+
+    def test_released_high_lux_reopens_when_tracking_disabled(self) -> None:
+        res = self._winter_sun(15000)
+        self.assertEqual(res.reason, "high_lux_released")
+        self.assertTrue(res.should_move)
+        self.assertEqual(res.target_position, 70)
+
+    def test_tracking_disabled_holds_when_lux_still_high(self) -> None:
+        """Fresh start in bright sun: do not open before the debounce decides."""
+        self.assertEqual(self._winter_sun(25000).reason, "sun_tracking_disabled")
+
+    def test_tracking_disabled_holds_when_high_lux_protection_off(self) -> None:
+        res = self._winter_sun(15000, enable_high_lux_protection=False)
+        self.assertEqual(res.reason, "sun_tracking_disabled")
+        self.assertFalse(res.should_move)
+
+    def test_active_high_lux_preempts_release_and_low_lux_gate(self) -> None:
+        since = datetime(2026, 12, 23, 11, 55)
+        for lux in (15000, 9000):
+            with self.subTest(lux=lux):
+                res = self._winter_sun(lux, high_lux_since=since)
+                self.assertEqual(res.reason, "direct_sun_high_lux")
+
 
 if __name__ == "__main__":
     unittest.main()

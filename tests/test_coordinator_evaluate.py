@@ -231,6 +231,51 @@ class TestPrivacyHourTracking(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(controller._runtime.last_reason, "privacy_hour")
 
 
+class TestHighLuxCycle(unittest.IsolatedAsyncioTestCase):
+    async def _run(self, lux_values, position):
+        """Run 5-minute ticks, applying each command to the cover. Returns positions."""
+        controller = _controller(
+            {
+                "cover.blind": _cover_state(position),
+                "sun.sun": _sun_state(195, 16),
+                "sensor.lux": ha_stubs.FakeState({}, state="0"),
+            },
+            options={
+                CONF_MAX_STEP_PER_TICK: 20,
+                "enable_sun_elevation_tracking": False,
+                "enable_privacy_hour": False,
+                "lux_low_threshold": 10000,
+                "lux_close_winter": 20000,
+            },
+        )
+        states = controller.hass.states._states
+        now = datetime(2026, 12, 23, 11, 55)
+        positions = []
+        for lux in lux_values:
+            states["sensor.lux"] = ha_stubs.FakeState({}, state=str(lux))
+            _set_now(now)
+            before = len(controller.hass.services.calls)
+            await controller._async_evaluate()
+            if len(controller.hass.services.calls) > before:
+                position = controller.hass.services.calls[-1]["data"]["position"]
+                states["cover.blind"] = _cover_state(position)
+            positions.append(position)
+            now += timedelta(minutes=5)
+        return positions
+
+    async def test_short_dip_below_low_threshold_does_not_bounce(self) -> None:
+        """Real log 2026-12-23: a cloud dropped lux under lux_low_threshold briefly."""
+        positions = await self._run(
+            [21953, 23807, 26786, 26853, 28847, 27580, 9417, 11463, 25680, 33450], 70
+        )
+        self.assertEqual(positions, [70, 50, 30, 10, 3, 3, 3, 3, 3, 3])
+
+    async def test_sustained_drop_reopens_after_release_time(self) -> None:
+        positions = await self._run([25000, 25000, 15000, 15000, 15000, 15000, 15000], 23)
+        # Closed at tick 2; released after 10 min below threshold, opens on the next tick.
+        self.assertEqual(positions, [23, 3, 3, 3, 3, 23, 43])
+
+
 class TestHighLuxTracking(unittest.IsolatedAsyncioTestCase):
     async def test_high_lux_since_recorded_on_first_high_reading(self) -> None:
         controller = _controller({

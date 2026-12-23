@@ -66,7 +66,7 @@ When the sun faces the window, slat angle is adjusted based on elevation. It nev
 | ≥ 25° | daytime_open_position (60% summer / 70% winter) | High sun — open, capped at the daytime ceiling |
 
 ### High lux protection
-When lux exceeds the close threshold and the sun is at the window, blinds close to `min_position` after a debounce delay. Reopens automatically (via elevation tracking) when lux drops.
+When lux exceeds the close threshold and the sun is at the window, blinds close to `min_position` after a debounce delay. Reopens automatically once lux has stayed below the threshold for `lux_release_minutes`: via elevation tracking, or to the daytime open position when tracking is off. Short dips do not reopen the blinds.
 
 ### Heat protection *(optional)*
 During configured hours in summer, blinds close to a fixed position regardless of lux. Requires a temperature sensor and temperature above the threshold.
@@ -102,7 +102,7 @@ Options are split into four menus: **Thresholds**, **Timing**, **Sunset**, **Fea
 | `daytime_open_position_summer` | 60% | Position when sun is not at window (morning/evening), Apr–Oct |
 | `daytime_open_position_winter` | 70% | Position when sun is not at window (morning/evening), Nov–Mar |
 | `lux_low_threshold` | 5000 lx | Below this, sun is considered blocked (building, clouds) |
-| `movement_threshold` | 5% | Minimum position difference to trigger a move (reduces noise) |
+| `movement_threshold` | 5% | Minimum position difference to trigger a move (reduces noise). A full close always finishes to within 1% |
 | `min_position` | 3% | Motor never goes below this position (prevents slat flip on overshoot) |
 
 ### Timing
@@ -113,6 +113,7 @@ Options are split into four menus: **Thresholds**, **Timing**, **Sunset**, **Fea
 | `max_step_per_tick` | 10% | Maximum position change per tick (smooth movement) |
 | `reversal_backlash_percent` | 0% | Travel the motor spends only tilting slats when it changes direction. Added to the first move after a reversal (time-based covers). 0 = off |
 | `debounce_minutes` | 5 | Delay before high-lux close triggers |
+| `lux_release_minutes` | 10 | How long lux must stay below the close threshold before blinds reopen |
 | `manual_override_minutes` | 45 | How long manual override pauses automation |
 
 ### Sunset
