@@ -57,6 +57,10 @@ else:
 
 With `max_step_per_tick = 20` and `tick_minutes = 5`, moving from 0% to 75% takes 4 ticks (20 minutes).
 
+`movement_threshold` suppresses small moves, except when finishing a full close: if
+the target is fully closed (`min_position`), any remaining gap of 2% or more is still
+moved. Otherwise the last step could leave the blinds slightly open all night.
+
 ### Reversal backlash
 
 Tilt blinds on a time-based cover (e.g. ESPHome `time_based`) lose travel when the
@@ -94,14 +98,18 @@ real 40, offset 10. Next target 20: command 10.
 6. privacy_hour           — sunset-relative window, two phases (see below)
 7. night_close            — elevation < 0
                             UNLESS in sunset offset window (elevation < 0 but not yet sunset_time)
-8. [sun_at_window = True AND lux < lux_low_threshold]
+8. [sun_at_window = True]
+   direct_sun_high_lux    — lux >= close_threshold, debounced; stays active through dips
+                            until lux_release_minutes has passed
+9. [sun_at_window = True AND lux < lux_low_threshold]
    sun_blocked_by_obstacle — open to seasonal daytime_open_position (sun behind building/clouds)
-9. [sun_at_window = True AND lux >= lux_low_threshold (or lux unavailable)]
-   a. direct_sun_high_lux — lux >= close_threshold, debounced
-   b. peak_heat_hours     — summer + heat hours + enable_heat_protection
-   c. sun_elevation_tracking — elevation-based slat position, capped at daytime_open_position
+10. [sun_at_window = True AND lux >= lux_low_threshold (or lux unavailable)]
+   a. peak_heat_hours     — summer + heat hours + enable_heat_protection
+   b. sun_elevation_tracking — elevation-based slat position, capped at daytime_open_position
+   c. high_lux_released   — tracking off, high lux protection on, lux < close_threshold and
+                            high_lux_since cleared: open to seasonal daytime_open_position
    d. sun_tracking_disabled  — tracking off, hold position
-10. [sun_at_window = False]
+11. [sun_at_window = False]
    daytime_open           — open to daytime_open_position_summer or _winter, by season
 ```
 
@@ -148,7 +156,7 @@ Heat protection uses separate thresholds for winter/summer. `privacy_hour` is su
 
 `high_lux_since` is set by the coordinator the first time lux exceeds `lux_close_*`. The engine only closes when `now - high_lux_since >= debounce_minutes`. This prevents rapid oscillation on transient lux spikes.
 
-When lux drops below `lux_close_*`, it is not cleared immediately — a noisy illuminance sensor (direct sun flickering through railings/branches/leaves) can dip for a single tick while still genuinely glaring through the window. The coordinator tracks `low_lux_since` the same way and only clears `high_lux_since` once lux has stayed below threshold continuously for `lux_release_minutes`. A brief single-tick dip is absorbed; a sustained drop still releases the close normally and elevation tracking resumes.
+When lux drops below `lux_close_*`, it is not cleared immediately — a noisy illuminance sensor (direct sun flickering through railings/branches/leaves) can dip for a single tick while still genuinely glaring through the window. The coordinator tracks `low_lux_since` the same way and only clears `high_lux_since` once lux has stayed below threshold continuously for `lux_release_minutes`. A brief single-tick dip is absorbed; a sustained drop still releases the close normally: elevation tracking resumes, or with tracking disabled the blinds reopen to the daytime position (`high_lux_released`). The high-lux rule is checked before the low-lux gate, so even a dip below `lux_low_threshold` does not reopen the blinds during the release time.
 
 ## State tracking
 

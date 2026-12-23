@@ -8,6 +8,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+# Smallest remaining gap (%) worth a move when fully closing. 1% is ignored
+# because covers often settle 1% off the commanded position.
+_CLOSE_FINISH_THRESHOLD = 2
 
 
 @dataclass
@@ -147,14 +150,17 @@ class DecisionEngine:
 
         # Daytime: branch on whether sun is in front of the window
         if sun_at_window:
-            # Lux gate: if lux sensor shows low light, sun is blocked by obstacle
-            if lux_is_low:
-                return self._result(inputs.current_position, daytime_open_position, "sun_blocked_by_obstacle", sun_at_window)
-
-            # High lux protection: direct sun glare → close
+            # High lux protection: direct sun glare → close.
+            # Checked before the low-lux gate: high_lux_since survives short dips
+            # (lux_release_minutes), so a passing cloud must not reopen the blinds
+            # only for the next tick to close them again.
             if self.config.enable_high_lux_protection and inputs.high_lux_since is not None:
                 if self._debounced(inputs.high_lux_since, inputs.now):
                     return self._result(inputs.current_position, 0, "direct_sun_high_lux", sun_at_window)
+
+            # Lux gate: if lux sensor shows low light, sun is blocked by obstacle
+            if lux_is_low:
+                return self._result(inputs.current_position, daytime_open_position, "sun_blocked_by_obstacle", sun_at_window)
 
             # Heat protection: reduce opening during peak hours
             if (
@@ -169,6 +175,19 @@ class DecisionEngine:
             if self.config.enable_sun_elevation_tracking:
                 target = self._base_sun_target(inputs.sun_elevation, daytime_open_position)
                 return self._result(inputs.current_position, target, "sun_elevation_tracking", sun_at_window)
+
+            # Elevation tracking disabled: once strong light has been released
+            # (high_lux_since cleared) and lux is below the close threshold, reopen.
+            # Otherwise blinds closed by high lux would hold shut until lux fell
+            # all the way below lux_low_threshold.
+            lux_close = self.config.lux_close_winter if is_winter else self.config.lux_close_summer
+            if (
+                self.config.enable_high_lux_protection
+                and inputs.high_lux_since is None
+                and inputs.lux is not None
+                and inputs.lux < lux_close
+            ):
+                return self._result(inputs.current_position, daytime_open_position, "high_lux_released", sun_at_window)
 
             # Elevation tracking disabled — hold
             return DecisionResult(False, inputs.current_position, "sun_tracking_disabled", sun_at_window)
@@ -185,6 +204,10 @@ class DecisionEngine:
     ) -> DecisionResult:
         target = max(self.config.min_position, min(100, int(target_position)))
         threshold = self.config.movement_threshold
+        if target <= self.config.min_position and current_position > target:
+            # Finish a full close: stepping can leave a remainder smaller than
+            # movement_threshold, which would keep the blinds slightly open all night.
+            threshold = min(threshold, _CLOSE_FINISH_THRESHOLD)
         return DecisionResult(abs(target - current_position) >= threshold, target, reason, sun_at_window)
 
     def _debounced(self, since: datetime | None, now: datetime) -> bool:
